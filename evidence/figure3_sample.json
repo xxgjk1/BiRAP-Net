@@ -1,0 +1,14 @@
+{
+  "sample_id": "-cEhr0cQcDM|56.423|63.819",
+  "seed": 25,
+  "valid_length": 23,
+  "target": 1.3333333730697632,
+  "predictions": {
+    "Position Cross": 0.6349729299545288,
+    "Fixed-4 Cross": 0.741514265537262
+  },
+  "checkpoint_sha256": [
+    "b598a264c439316680975b2ee243499c0911ea1d8a6f609fc84a72e9eb510697",
+    "e9e3a2b096e271197004889ca28ee5cac642f1c164061f28cc1101abdb18face"
+  ]
+}

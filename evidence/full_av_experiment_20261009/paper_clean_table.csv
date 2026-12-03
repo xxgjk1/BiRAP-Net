@@ -1,0 +1,10 @@
+method,accuracy_mean_percent,accuracy_std_percent,macro_f1_mean_percent,macro_f1_std_percent,balanced_accuracy_mean_percent,balanced_accuracy_std_percent,ordinal_mae_mean,ordinal_mae_std
+Audio only,52.23,1.66,46.10,4.83,48.50,2.98,0.6460,0.0193
+Video only,66.18,0.28,63.55,1.15,63.40,0.85,0.6119,0.0078
+Score average,71.21,1.26,70.11,1.26,69.58,1.20,0.4600,0.0166
+Concat,70.81,0.53,69.77,0.54,69.40,0.57,0.4730,0.0072
+Temporal context,71.13,0.85,70.35,0.87,69.86,0.69,0.4460,0.0232
+Delay alignment,74.59,1.60,74.06,1.71,73.72,1.50,0.3768,0.0315
+Reliability gate,65.39,2.49,63.24,3.24,63.13,3.60,0.6470,0.0666
+Delay + gate,67.26,3.04,65.49,4.35,65.26,4.09,0.5518,0.1103
+U-FFIA,68.14,1.18,68.55,1.35,68.03,2.04,0.3947,0.0155
