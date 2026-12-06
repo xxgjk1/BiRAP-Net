@@ -63,6 +63,7 @@ def restoration():
     folder='feeding_implicit_temporal_full_v1/'
     with np.load(E/folder/'decisions.npz') as z:
         y, group=z['y'],z['group']
+        ids, donor_ids = z['indices'], z['donor_indices']
         seeds=(25,42,3407)
         own,donor=[np.stack([z[f'{s}_{kind}'] for s in seeds]) for kind in ('dense','swap')]
     rescued=np.count_nonzero((own==y)&(donor!=y))
@@ -71,8 +72,11 @@ def restoration():
     assert (rescued,harmed)==(int(row['rescued']),int(row['harmed']))
     names=np.unique(group)
     rng=np.random.default_rng(25)
-    for g in names:
-        rng.permutation(np.flatnonzero(group==g))  # donor assignment preceded the original bootstrap
+    ordered = np.concatenate([rng.permutation(np.flatnonzero(group == g)) for g in names])
+    donors = np.empty_like(ordered)
+    donors[ordered] = np.roll(ordered, max(np.sum(group == g) for g in names))
+    np.testing.assert_array_equal(ids[donors], donor_ids)
+    assert np.all(group != group[donors]) and len(np.unique(donor_ids)) == len(ids)
     draws=rng.integers(0,len(names),size=(2000,len(names)))
     cm=np.array([[[np.bincount(4*y[group==g]+p[group==g],minlength=16).reshape(4,4) for g in names]
                   for p in pred] for pred in (own,donor)])
@@ -81,6 +85,8 @@ def restoration():
     check('Restore own weights',obs[0]-obs[1],np.percentile(boot[0]-boot[1],[2.5,97.5]),[row[k] for k in ('delta_pp','low','high')])
     print(f'{rescued} rescued, {harmed} harmed in {own.size} clip-seed decisions')
 if __name__=='__main__':
+    from verify_single_query import run
     feeding()
     sentiment()
     restoration()
+    run()
