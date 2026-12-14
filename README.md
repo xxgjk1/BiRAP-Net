@@ -1,73 +1,95 @@
-# BiRAP-Net: Bidirectional Reading Across Positions for Multimodal Sequence Prediction
+# BiRAP-Net
 
-A fusion head updates each valid temporal position before taking the two stream means. BiRAP-Net reads keys and values from the other stream. Self uses the same temporal resolution and reads its own stream. Bins averages the inputs into four temporal bins before applying bidirectional reading. The two tasks use separate heads and checkpoints. A fourth comparison, [single query](SINGLE_QUERY.md), uses one query per direction while retaining all valid source positions.
+**Bidirectional Reading Across Positions for Multimodal Sequence Prediction**
 
-## CPU verification
+The current implementation uses signed one-step differences, two independently trained readers and equal prediction averaging. It supports audiovisual feeding intensity classification and word-aligned text/audio sentiment regression on frozen features.
 
-Use Python 3.10 and NumPy 1.26.4 to reproduce the checked environment. From the repository root run
+[Model](birap/model.py) · [Training and evaluation](birap/run.py) · [Data checks](birap/data.py) · [Reference scores and checkpoint hashes](birap/reference.csv) · [Earlier single-reader study](LEGACY.md)
 
-```sh
-python -B verify_results.py
-```
+## Read before pooling
 
-This reads the packaged evidence, checks the original contrasts and the validation intervention, then calls the single-query verifier. The last line on success is `All single-query checks passed.` For the four primary heads, cost checks and per-date analyses alone, run `python -B verify_single_query.py`. Both entry points run on CPU with NumPy and the Python standard library. Use normal Python mode with assertions enabled.
+Each branch projects normalized observations to 32 dimensions. For each valid position it concatenates the increments from the previous position and to the next position. A missing neighbor contributes a zero increment. A learned residual injects these signed changes before the modality projections.
 
-The first method in each contrast is the minuend. Positive Macro-F1 differences are favorable on feeding, and negative MAE differences are favorable on CMU-MOSEI. Seed order is 25, 42, 3407. Paired intervals condition on the fitted heads. All three primary BiRAP-Net minus single-query intervals include zero. The study specified no equivalence margin.
+- **Self** reads each stream from itself.
+- **Cross** reads the other stream in both directions. The local correction reaches queries, keys, values and the receiving residual.
+- Each branch pools the updated positions and predicts independently. Feeding averages four-class logits before argmax. MOSEI averages two scalar scores.
 
-| Evidence | Calculation |
-| --- | --- |
-| Table I | Means and sample SDs for Bins, Self, single query and BiRAP-Net. Five differences and percentile intervals per cohort, including single query minus Bins and BiRAP-Net minus single query. |
-| Supplementary Table V | Recording-level Macro-F1, seed-level changes and paired intervals for historical feeding, the later cohort pooled within date strata, and June 27, 28 and 29 individually. The original verifier also checks the ACAF-Net contrasts. |
-| Supplementary Table VI | Per-seed MOSEI MAE and paired differences for the four heads. Archived MMML and FUSE-Net adaptations use the original source-video index and paired absolute-error differences. |
-| Cost | The single-query verifier checks analytic MACs against saved traces and recomputes median latency from twelve saved timing blocks. BiRAP-Net and Self have a separate timing series in `evidence/fullres_self_control_v1/`. |
-| Fixed-checkpoint intervention | The original verifier reconstructs the cross-recording donor permutation and 2,000 paired group draws. Restoring each clip's own weights yields +4.57 Macro-F1 points, 342 corrections and 214 new errors in 4,335 clip–seed decisions. |
+The two readers together have 738,056 trainable parameters for feeding and 189,150 for MOSEI. Each task uses its own weights.
 
-The CPU checks use the saved predictions or sufficient statistics described in [the single-query protocol](SINGLE_QUERY.md). The historical 8.79-point comparison with the local U-FFIA system changes encoders and fusion. It is separate from the comparisons on shared features. The historical encoder training manifest remains incomplete.
+## Reference results
 
-## Files and scope
+Means and sample standard deviations over seeds 25, 42 and 3407. Each seed uses the same feeding checkpoints across both recording periods.
 
-- `single_query.py` contains both portable PyTorch definitions and imports the two archived base classes in `evidence/`. The statistical checks do not load these models.
-- `evidence/global_guided_pool_v1/` holds the added protocols, anonymized recording and source-video summaries, archived scores, contrasts, costs and checkpoint audit. The other evidence directories retain the earlier controls, adaptations and diagnostic records.
-- The included graphic is `figures/position_reads_locked_checkpoints.pdf`. Its archived four-head means, example metadata and selected checkpoint hashes are in `evidence/figure3_weights.npz` and `evidence/figure3_sample.json`. The example is indexed by its row in the fixed test order. Each matrix is scaled by its source length and displayed using a shared power normalization with exponent 0.52. To redraw this graphic, install Matplotlib and run `python plot_position_reads.py`.
-- `collect_review_inputs.py` and `export_single_query.py` are optional tools for custodians of the original experiment archives. They require the original data layout and write derived evidence files. Reviewers can run the CPU verification directly on the extracted materials.
+| Evaluation | Samples | Metric | Mean ± SD |
+| --- | ---: | --- | ---: |
+| AV-FFIA historical test | 1,358 | Macro-F1 (%) ↑ | 78.22 ± 1.60 |
+| AV-FFIA later dates pooled | 4,175 | Macro-F1 (%) ↑ | 42.47 ± 1.35 |
+| CMU-MOSEI test | 4,643 | MAE ↓ | 0.6032 ± 0.0040 |
 
-This archive supports verification of reported statistics. The raw recordings, utterance content, feature caches and trained weights remain with the original data and experiment custodians.
+The feeding fusion heads use 24 training groups, 8 validation groups and 8 historical test groups. The later evaluation pools 28 groups from June 27–29. The original frozen encoder's training list is unavailable. Reconstruction with the current loader and seed 25 matched 342 validation and 311 historical test clips. Actual overlap is unknown. Earlier evaluations informed design decisions including equal averaging. These scores describe the existing cohorts.
 
-## Run the fusion heads
+## Quick check
 
-Install the packages in `requirements.txt` in a Python 3.10+ environment. Select the appropriate PyTorch build for your hardware. Run `python check_models.py` for a synthetic CPU forward/backward check of both tasks and all three controls. Synthetic features are used only for this implementation check.
-
-**Feeding.** The archived model and feature-extraction function are in [feeding/model.py](feeding/model.py). Inputs per two-second clip are 16 acoustic positions of width 256 and 20 visual positions of width 768, with timestamps in seconds. The fitting entry point accepts the study's frozen feature shards. Each `train_*.pt` or `val_*.pt` is a PyTorch dictionary with ordered `indices` and a five-tensor `tensors` sequence (audio, video, audio timestamps, video timestamps, integer labels). The loader checks the indices and labels against [the recording-disjoint split](feeding/split.csv). The audio and video masks are unnecessary for these fixed-length clips. The source encoder and recordings must be obtained separately.
+Run from the repository root with Python 3.10+ and an appropriate PyTorch build.
 
 ```bash
-CUBLAS_WORKSPACE_CONFIG=:4096:8 python -m feeding.train --cache /path/to/feature-shards --out runs/feeding --device cuda
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+python -m birap.run --help
 ```
 
-**Sentiment.** Use the word-aligned `mosei_senti_data.pkl` release from the [MulT project](https://github.com/yaohungt/Multimodal-Transformer). Preparation checks the archived SHA-256, reconstructs the valid-position masks, checks disjoint source videos and estimates normalization on training positions only. Use a fresh output directory for each training command.
+The tests exercise signed boundaries, masked padding, parameter counts, forward and backward passes, averaging, checkpoint loading and split checks on synthetic CPU inputs. They require no dataset downloads.
+
+## Frozen inputs
+
+The repository provides fusion code and aggregate results. Obtain the datasets, encoders and feature caches separately. Trained parameters, per-example predictions and raw media are excluded.
+
+**Feeding.** Use [the feature extraction function](feeding/model.py) with a frozen encoder in evaluation mode. Each two-second clip has 16 acoustic vectors of width 256, 20 frame vectors of width 768 and their timestamps in seconds. The class order is none, weak, medium, strong.
+
+- For fitting, supply `train_*.pt` and `val_*.pt` shards with ordered `indices` and `tensors=(audio, video, audio_seconds, video_seconds, labels)`. The loader compares indices and labels against [split.csv](feeding/split.csv). Historical `test_*.pt` shards in this format are also accepted with `--cache`.
+- For evaluation with `--groups`, supply one directory per period with one PyTorch dictionary per recording group. Fields are `a` [N,16,256], `v` [N,20,768], `at` [N,16], `vt` [N,20], `y` [N] (int64), `ids` (unique clip identifiers) and `group` (date/session). Historical identifiers end with the class directory and a file stem ending in the clip number, e.g. `none/19_video_1.mp4`. Later shards must cover all 28 groups and 4,175 clips. Use floating point features and timestamps.
+
+**MOSEI.** Prepare the aligned [MulT release](https://github.com/yaohungt/Multimodal-Transformer) with the existing preprocessing script. It checks the source digest, separates source videos, applies a shared valid-word mask and standardizes the 300 text and 74 acoustic dimensions using training positions.
 
 ```bash
 python -m sentiment.prepare /path/to/mosei_senti_data.pkl cache/mosei.pt
-CUBLAS_WORKSPACE_CONFIG=:4096:8 python -m sentiment.train --cache cache/mosei.pt --out runs/sentiment --device cuda
 ```
 
-Both training commands support `--device cpu` and select checkpoints on validation only. They write per-seed best and latest checkpoints and a training-history CSV. The release preserves the research model and fitting routines and adds portable cache loaders. The feeding and sentiment heads use 299,396 and 66,543 parameters respectively. Both tasks use four attention heads, AdamW, batch size 128, and seeds 25, 42 and 3407. Feeding selects the first maximum validation Macro-F1 over 40 epochs at learning rate 0.002. Sentiment selects the minimum validation MAE at learning rate 0.001 with a 20-epoch limit and patience five. The complete reported results were obtained in the original study environment. The archived numerical checks work independently of a new training run.
+## Fit the readers
 
-The training commands above cover the original BiRAP-Net, Self and Bins comparisons. The single-query release provides [model definitions](single_query.py), [protocol and selected epochs](SINGLE_QUERY.md), and [CPU verification](verify_single_query.py). The fixed-checkpoint intervention is implemented in [feeding/intervention.py](feeding/intervention.py).
-
-## Reproduce the figures
-
-Run these commands in order with Matplotlib installed.
-
-```sh
-python -B plot_position_reads.py
-python -B plot_additions.py
-python -B plot_visual_evidence.py
-python -B query_figures/plot_query_figures.py figures
+```bash
+python -m birap.run train feeding --cache cache/feeding --runs runs --device cuda
+python -m birap.run train mosei --cache cache/mosei.pt --runs runs --device cuda
 ```
 
-The final command updates the earlier date and latency plots with the single-query comparison. It also creates the per-class and per-seed panels.
-The script reads the single-query evidence above, the earlier Self benchmark and the archived two-decimal contrasts for Bins, Self and adapted ACAF-Net in query_figures/prior_pairs.csv. These earlier contrasts are checked against recording-group resampling by verify_results.py. The plots use NumPy and Matplotlib. Times refer to cached features. The two benchmark sessions have separate BiRAP-Net references.
+The defaults fit both readers at all three seeds using AdamW, weight decay 0.0001 and batch size 128. For feeding, cross-entropy training runs 40 epochs at 0.002. Selection retains the first maximum validation Macro-F1. MOSEI uses absolute error plus two unimodal losses weighted 0.25 each, learning rate 0.001, gradient clipping at 5, an initial validation pass and up to 20 epochs with patience five on validation MAE.
 
-## Comparison methods
+Use `--seeds 25` for one seed or `--device cpu` without a GPU. Changing `--epochs`, `--lr` or `--batch` changes the training protocol. Use `--mode point` for the matched control that sends two copies of the current embedding through the residual. Select the same mode for evaluation.
 
-[ACAF-Net](https://doi.org/10.3390/ani15152245) was implemented from its published fusion equations on shared features. See [the adapted fusion head](feeding/acaf.py). For sentiment the comparison used single-utterance MMML on cached text/acoustic features and the text/acoustic adaptation of three-stream FUSE-Net. Source references for those comparisons are [MMML at f558b1a](https://github.com/zehuiwu/MMML/tree/f558b1aaef82047fed675dc2c859c59c74bfcfd8) and [FUSE-Net at 1235aa4](https://github.com/jyizheng/FUSE-Net/tree/1235aa416f319dd02571970b0333022069ba3b82). Their adapted comparison statistics are bundled in evidence. Obtain external implementations and datasets from their respective distributors under the applicable terms.
+Each reader writes `history.csv` and `best.pt` under `runs/TASK/seed_SEED/MODE/full/BRANCH/`. The parent directory holds a selection manifest with epochs and file digests. Use fresh run directories to avoid overwriting checkpoint files.
+
+## Score fixed weights
+
+```bash
+python -m birap.run evaluate feeding --runs runs --groups cache/historical --split test --output runs/historical
+python -m birap.run evaluate feeding --runs runs --groups cache/later --split later --output runs/later
+python -m birap.run evaluate mosei --runs runs --cache cache/mosei.pt --split test --output runs/mosei_test
+```
+
+Use a new output folder for each evaluation. It contains per-seed branch and averaged predictions with identifiers, labels and groups, checkpoint digests, metrics, a summary and feeding confusion matrices (rows are true labels). Macro-F1 and accuracy in the files are fractions. The table above reports percentages. Each metric is computed separately for each seed before averaging. MOSEI polarity accuracy excludes zero ratings.
+
+To compare local evaluation outputs with the reported three-seed results, run
+
+```bash
+python -m birap.verify feeding test runs/historical
+python -m birap.verify feeding later runs/later
+python -m birap.verify mosei test runs/mosei_test
+```
+
+The verifier checks sample alignment across seeds, prediction averaging and the primary scores against the saved reference rows with absolute tolerance 0.000001. A fresh fit can vary with hardware and software versions. Reference SHA-256 values identify the original checkpoint files.
+
+## Verification scope
+
+The release was checked locally against the original twelve branch checkpoints. All feeding class predictions matched the archived replay and MOSEI scores matched per utterance. A one-epoch training check for seed 25 reproduced the original loss and validation metrics for both readers on both tasks. Full training from scratch was not repeated for this software check.
+
+The [legacy documentation](LEGACY.md) covers the original single-reader experiments and the existing CPU evidence verifiers. Their historical use of BiRAP-Net refers to Cross without differences. The dual-reader entry point is `python -m birap.run`.
