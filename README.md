@@ -16,17 +16,23 @@ Each branch projects normalized observations to 32 dimensions. For each valid po
 
 The two readers together have 738,056 trainable parameters for feeding and 189,150 for MOSEI. Each task uses its own weights.
 
-## Reference results
+## Evaluation protocols and reference results
 
-Means and sample standard deviations over seeds 25, 42 and 3407. Each seed uses the same feeding checkpoints across both recording periods.
+[Reproduction guide](reproduction/README.md) · [Historical split](feeding/split.csv) · [Later cohort](reproduction/later.csv) · [Group-level checks](reproduction/verify.py) · [Path controls](reproduction/paths.py)
 
-| Evaluation | Samples | Metric | Mean ± SD |
+Scores are means ± sample SD over fusion seeds 25, 42 and 3407. Each seed uses the same selected feeding checkpoints across both recording periods.
+
+| Evaluation | Test clips or utterances | Metric | Mean ± SD |
 | --- | ---: | --- | ---: |
-| AV-FFIA historical test | 1,358 | Macro-F1 (%) ↑ | 78.22 ± 1.60 |
-| AV-FFIA later dates pooled | 4,175 | Macro-F1 (%) ↑ | 42.47 ± 1.35 |
-| CMU-MOSEI test | 4,643 | MAE ↓ | 0.6032 ± 0.0040 |
+| AV-FFIA · group-disjoint encoder · historical | 1,358 | Macro-F1 (%) ↑ | 55.47 ± 1.29 |
+| AV-FFIA · group-disjoint encoder · later | 4,175 | Macro-F1 (%) ↑ | 40.36 ± 2.07 |
+| AV-FFIA · original encoder · historical | 1,358 | Macro-F1 (%) ↑ | 78.22 ± 1.60 |
+| AV-FFIA · original encoder · later | 4,175 | Macro-F1 (%) ↑ | 42.47 ± 1.35 |
+| CMU-MOSEI · shared text and speech features | 4,643 | MAE ↓ | 0.6032 ± 0.0040 |
 
-The feeding fusion heads use 24 training groups, 8 validation groups and 8 historical test groups. The later evaluation pools 28 groups from June 27–29. The original frozen encoder's training list is unavailable. Reconstruction with the current loader and seed 25 matched 342 validation and 311 historical test clips. Actual overlap is unknown. Earlier evaluations informed design decisions including equal averaging. These scores describe the existing cohorts.
+Both feeding protocols separate recording groups for the fusion heads. For group-disjoint evaluation we train one encoder from scratch on the 24 training groups, select it using eight validation groups and freeze it. Earlier results on the evaluation cohorts informed design choices including equal averaging. The group-disjoint experiment retrospectively evaluates the fixed design. The original encoder supports comparisons on shared frozen features. Its reconstructed split overlaps in part with fusion validation and historical evaluation. See the [protocol notes](reproduction/README.md) for scope and counts.
+
+Run `python reproduction/verify.py` from the repository root to reproduce the feeding macro scores and paired intervals from aggregate counts using NumPy only. The original [checkpoint index](birap/reference.csv) covers the original encoder and MOSEI. The [group-disjoint index](reproduction/selected.csv) records selected epochs and SHA-256 digests. No trained parameters are included.
 
 ## Quick check
 
@@ -47,7 +53,7 @@ The repository provides fusion code and aggregate results. Obtain the datasets, 
 **Feeding.** Use [the feature extraction function](feeding/model.py) with a frozen encoder in evaluation mode. Each two-second clip has 16 acoustic vectors of width 256, 20 frame vectors of width 768 and their timestamps in seconds. The class order is none, weak, medium, strong.
 
 - For fitting, supply `train_*.pt` and `val_*.pt` shards with ordered `indices` and `tensors=(audio, video, audio_seconds, video_seconds, labels)`. The loader compares indices and labels against [split.csv](feeding/split.csv). Historical `test_*.pt` shards in this format are also accepted with `--cache`.
-- For evaluation with `--groups`, supply one directory per period with one PyTorch dictionary per recording group. Fields are `a` [N,16,256], `v` [N,20,768], `at` [N,16], `vt` [N,20], `y` [N] (int64), `ids` (unique clip identifiers) and `group` (date/session). Historical identifiers end with the class directory and a file stem ending in the clip number, e.g. `none/19_video_1.mp4`. Later shards must cover all 28 groups and 4,175 clips. Use floating point features and timestamps.
+- For evaluation with `--groups`, supply one directory per period with one PyTorch dictionary per recording group. Fields are `a` [N,16,256], `v` [N,20,768], `at` [N,16], `vt` [N,20], `y` [N] (int64), `ids` (unique clip identifiers) and `group` (date/session). Historical identifiers end with the class directory and a file stem ending in the clip number, e.g. `none/19_video_1.mp4`. Match later shards to [later.csv](reproduction/later.csv) by recording, phase and clip number. The loader checks group separation and total coverage of 28 groups and 4,175 clips. Use floating point features and timestamps.
 
 **MOSEI.** Prepare the aligned [MulT release](https://github.com/yaohungt/Multimodal-Transformer) with the existing preprocessing script. It checks the source digest, separates source videos, applies a shared valid-word mask and standardizes the 300 text and 74 acoustic dimensions using training positions.
 
